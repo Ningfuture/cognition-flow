@@ -1,6 +1,7 @@
 "use client";
 
-import { History, X } from "lucide-react";
+import { useState, useEffect } from "react";
+import { History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -11,7 +12,7 @@ import {
 } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  loadHistory,
+  fetchHistory,
   formatHistoryTime,
   type HistoryItem,
 } from "@/lib/history";
@@ -19,16 +20,40 @@ import {
 interface SidebarProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  history: HistoryItem[];
   onSelectHistory: (item: HistoryItem) => void;
 }
 
 export function Sidebar({
   open,
   onOpenChange,
-  history,
   onSelectHistory,
 }: SidebarProps) {
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setLoading(true);
+      fetchHistory()
+        .then(setHistory)
+        .catch(() => setHistory([]))
+        .finally(() => setLoading(false));
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      fetchHistory()
+        .then(setHistory)
+        .catch(() => setHistory([]));
+    };
+    window.addEventListener("user-status-refresh", onRefresh);
+    window.addEventListener("history-refresh", onRefresh);
+    return () => {
+      window.removeEventListener("user-status-refresh", onRefresh);
+      window.removeEventListener("history-refresh", onRefresh);
+    };
+  }, []);
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
@@ -50,7 +75,11 @@ export function Sidebar({
         </SheetHeader>
         <ScrollArea className="mt-4 h-[calc(100vh-8rem)]">
           <div className="space-y-1 pr-4">
-            {history.length === 0 ? (
+            {loading ? (
+              <p className="py-8 text-center text-sm text-zinc-500">
+                加载中...
+              </p>
+            ) : history.length === 0 ? (
               <p className="py-8 text-center text-sm text-zinc-500">
                 暂无历史记录
               </p>

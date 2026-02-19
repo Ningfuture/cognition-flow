@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
+import { createClient } from "@/utils/supabase/server";
 
 const BASE_SYSTEM_PROMPT = `你是一个百万粉丝的知识博主幕后操盘手。请根据用户的主题、受众、风格和时长，撰写口播脚本。
 
@@ -48,6 +49,68 @@ export async function POST(request: Request) {
       );
     }
 
+    // 1. Check auth
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json(
+        { error: "请先登录再使用" },
+        { status: 401 }
+      );
+    }
+
+    // 2. Check profile (VIP or credits) - 双轨制扣费逻辑
+    const { data: profile, error: profileErr } = await supabase
+      .from("profiles")
+      .select("vip_expire_date, credits")
+      .eq("id", user.id)
+      .single();
+
+    if (profileErr || !profile) {
+      console.error("Profile fetch error:", profileErr);
+      return NextResponse.json(
+        { error: "用户信息获取失败，请重试" },
+        { status: 500 }
+      );
+    }
+
+    const vipExpire = profile.vip_expire_date ?? null;
+    let credits = profile.credits ?? 0;
+
+    // VIP 判断：vip_expire_date 存在且大于当前时间
+    const isVip = vipExpire !== null && new Date(vipExpire) > new Date();
+
+    // 3. 双轨制扣费逻辑
+    if (isVip) {
+      // VIP 用户：直接放行，不扣除任何积分
+      console.log(`[VIP用户] ${user.id} 免扣费生成`);
+    } else {
+      // 非 VIP：检查积分是否 >= 1
+      if (credits < 1) {
+        return NextResponse.json(
+          { error: "积分不足，请前往充值" },
+          { status: 403 }
+        );
+      }
+      // 扣除 1 积分
+      const { error: updateErr } = await supabase
+        .from("profiles")
+        .update({ credits: credits - 1 })
+        .eq("id", user.id);
+      if (updateErr) {
+        console.error("Credit deduct error:", updateErr);
+        return NextResponse.json(
+          { error: "积分扣减失败，请重试" },
+          { status: 500 }
+        );
+      }
+      credits -= 1;
+      console.log(`[积分用户] ${user.id} 扣除1积分，剩余: ${credits}`);
+    }
+
     const { topic, target, vibe, duration } = (await request.json()) as {
       topic?: string;
       target?: string;
@@ -82,7 +145,30 @@ export async function POST(request: Request) {
     });
 
     const script = completion.choices[0]?.message?.content?.trim() ?? "";
-    return NextResponse.json({ script });
+
+    // 4. Save to generations table (only existing columns: user_id, topic, script_content)
+    const { data: generation, error: saveErr } = await supabase
+      .from("generations")
+      .insert({
+        user_id: user.id,
+        topic: topic.trim(),
+        script_content: script || "(空)",
+      })
+      .select("id")
+      .single();
+
+    if (saveErr) {
+      console.error("Save generation error:", saveErr.message, saveErr.details);
+      // Still return script so user doesn't lose content; frontend can refresh history later
+    }
+
+    return NextResponse.json({
+      script,
+      credits,
+      isVip,
+      vipExpireDate: vipExpire,
+      generationId: generation?.id ?? null,
+    });
   } catch (e) {
     console.error("Generate error:", e);
     const msg = e instanceof Error ? e.message : "生成失败";

@@ -1,6 +1,3 @@
-const STORAGE_KEY = "cognitionflow-history";
-const MAX_ITEMS = 10;
-
 export interface HistoryItem {
   id: string;
   topic: string;
@@ -11,29 +8,27 @@ export interface HistoryItem {
   createdAt: string;
 }
 
-export function loadHistory(): HistoryItem[] {
-  if (typeof window === "undefined") return [];
+// Server-side history fetching (replaces localStorage)
+export async function fetchHistory(): Promise<HistoryItem[]> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as HistoryItem[];
-    return Array.isArray(parsed) ? parsed : [];
+    const res = await fetch("/api/generations", {
+      cache: "no-store",
+      credentials: "include",
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.generations ?? []).map((g: any) => ({
+      id: g.id,
+      topic: g.topic,
+      target: g.target || "",
+      vibe: g.vibe || "",
+      duration: g.duration || "",
+      script: g.script_content || "",
+      createdAt: g.created_at,
+    }));
   } catch {
     return [];
   }
-}
-
-export function saveToHistory(item: Omit<HistoryItem, "id" | "createdAt">) {
-  const list = loadHistory();
-  const newItem: HistoryItem = {
-    ...item,
-    id: crypto.randomUUID(),
-    createdAt: new Date().toISOString(),
-  };
-  const filtered = list.filter((i) => i.topic !== item.topic || i.script !== item.script);
-  const updated = [newItem, ...filtered].slice(0, MAX_ITEMS);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-  return updated;
 }
 
 export function formatHistoryTime(iso: string): string {
