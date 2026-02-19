@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { Github, Loader2, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,13 +15,11 @@ import {
 } from "@/components/ui/select";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Sidebar } from "@/app/components/Sidebar";
-import { TrendSidebar } from "@/app/components/TrendSidebar";
+import { TrendRadar } from "@/app/components/TrendRadar";
+import { UserNav } from "@/app/components/UserNav";
 import { TeleprompterScript } from "@/app/components/TeleprompterScript";
-import {
-  loadHistory,
-  saveToHistory,
-  type HistoryItem,
-} from "@/lib/history";
+import Link from "next/link";
+import { type HistoryItem } from "@/lib/history";
 
 const TARGET_OPTIONS = [
   { value: "大学生", label: "大学生" },
@@ -44,7 +43,10 @@ const DURATION_OPTIONS = [
   { value: "深度长文 (90秒+ / ~500字)", label: "深度长文 (90秒+ / ~500字)" },
 ] as const;
 
+const INSUFFICIENT_CREDITS_PATTERN = /积分不足|insufficient/i;
+
 export default function CognitionFlowPage() {
+  const router = useRouter();
   const [topic, setTopic] = useState("");
   const [target, setTarget] = useState("大学生");
   const [vibe, setVibe] = useState("硅谷暴君 (马斯克/硬核风)");
@@ -53,15 +55,7 @@ export default function CognitionFlowPage() {
   const [loading, setLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [trendSidebarOpen, setTrendSidebarOpen] = useState(false);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
-
-  const refreshHistory = useCallback(() => {
-    setHistory(loadHistory());
-  }, []);
-
-  useEffect(() => {
-    refreshHistory();
-  }, [refreshHistory]);
+  const [lastError, setLastError] = useState<string | null>(null);
 
   function handleSelectHistory(item: HistoryItem) {
     setTopic(item.topic);
@@ -75,6 +69,7 @@ export default function CognitionFlowPage() {
     if (!topic.trim()) return;
     setLoading(true);
     setScript("");
+    setLastError(null);
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
@@ -93,19 +88,26 @@ export default function CognitionFlowPage() {
       const data = await res.json();
       const newScript = data.script || "";
       setScript(newScript);
-      saveToHistory({
-        topic: topic.trim(),
-        target,
-        vibe,
-        duration,
-        script: newScript,
-      });
-      refreshHistory();
+      setLastError(null);
+      // Refresh user status (credits) and 生成历史 sidebar
+      window.dispatchEvent(new CustomEvent("user-status-refresh"));
+      window.dispatchEvent(new CustomEvent("history-refresh"));
       toast.success("脚本生成完毕 🚀");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "未知错误";
       setScript(`生成失败：${msg}`);
-      toast.error("生成失败，请检查网络 ❌");
+      setLastError(msg);
+      const isInsufficient = INSUFFICIENT_CREDITS_PATTERN.test(msg);
+      if (isInsufficient) {
+        toast.error("积分不足，点击充值", {
+          action: {
+            label: "去充值",
+            onClick: () => router.push("/pricing"),
+          },
+        });
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -126,15 +128,15 @@ export default function CognitionFlowPage() {
             <Sidebar
               open={sidebarOpen}
               onOpenChange={setSidebarOpen}
-              history={history}
               onSelectHistory={handleSelectHistory}
             />
             <span className="text-lg font-semibold tracking-tight">
               CognitionFlow
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <TrendSidebar
+          <div className="flex items-center gap-3">
+            <UserNav />
+            <TrendRadar
               open={trendSidebarOpen}
               onOpenChange={setTrendSidebarOpen}
               onSelectTopic={(title) => setTopic(title)}
@@ -248,6 +250,14 @@ export default function CognitionFlowPage() {
                   "生成 (Generate)"
                 )}
               </Button>
+              {lastError && INSUFFICIENT_CREDITS_PATTERN.test(lastError) && (
+                <Link
+                  href="/pricing"
+                  className="mt-2 block text-center text-sm text-amber-400 hover:text-amber-300 hover:underline"
+                >
+                  积分不足，点击充值
+                </Link>
+              )}
             </CardContent>
           </Card>
 
